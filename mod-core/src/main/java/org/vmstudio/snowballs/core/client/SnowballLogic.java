@@ -51,7 +51,7 @@ public class SnowballLogic {
 
     public static void tick() {
         Minecraft mc = Minecraft.getInstance();
-        if (mc.level == null || mc.player == null || mc.isPaused()) return;
+        if (mc.level == null || mc.player == null || mc.isPaused() || mc.screen != null) return;
 
         VRLocalPlayer vrPlayer = VisorAPI.client().getVRLocalPlayer();
         if (vrPlayer == null || !VisorAPI.clientState().playMode().canPlayVR()) return;
@@ -214,6 +214,29 @@ public class SnowballLogic {
         Vec3 finalVelocity = new Vec3(worldOrientedDelta.x(), worldOrientedDelta.y(), worldOrientedDelta.z());
         double speed = finalVelocity.length();
 
+        // change!!!
+        // remove the ability to throw a snowball behind your back!!
+        // fix the throwing logic, it's currently crooked and incorrect!!
+        if (speed > 0.02) {
+            Vec3 lookVec = mc.player.getLookAngle();
+            Vec3 look2d = new Vec3(lookVec.x, 0, lookVec.z).normalize();
+
+            Vec3 vel2d = new Vec3(finalVelocity.x, 0, finalVelocity.z);
+
+            double forwardMotion = vel2d.dot(look2d);
+
+            Vec3 worldPos = jomlToVec3(isMain ? poseTick.getMainHand().getPosition() : poseTick.getOffhand().getPosition());
+            double yRelativeToEyes = worldPos.y - mc.player.getEyeY();
+
+            boolean isMovingUp = finalVelocity.y > speed * 0.4;
+
+            boolean isWindUp = isMovingUp && (forwardMotion < -0.02 || yRelativeToEyes > -0.35);
+
+            if (isWindUp) {
+                return;
+            }
+        }
+
         if (speed > THROW_THRESHOLD) {
             Vec3 worldPos = jomlToVec3(isMain ? poseTick.getMainHand().getPosition() : poseTick.getOffhand().getPosition());
 
@@ -281,6 +304,7 @@ public class SnowballLogic {
         Minecraft.getInstance().player.playSound(SoundEvents.ITEM_PICKUP, 0.8f, 2.0f);
 
         if (bridge != null) bridge.sendCatchSnowball(item.getId(), isMain);
+        if (isMain) mainThrowCooldown = 8; else offThrowCooldown = 8;
 
         item.discard();
     }
