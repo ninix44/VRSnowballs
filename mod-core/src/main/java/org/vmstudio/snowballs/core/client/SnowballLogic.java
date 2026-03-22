@@ -214,27 +214,35 @@ public class SnowballLogic {
         Vec3 finalVelocity = new Vec3(worldOrientedDelta.x(), worldOrientedDelta.y(), worldOrientedDelta.z());
         double speed = finalVelocity.length();
 
-        if (speed < 0.1) return;
+        if (speed < TOSS_THRESHOLD) return;
 
+        Vec3 lookVec = mc.player.getLookAngle();
         Vec3 vel2d = new Vec3(finalVelocity.x, 0, finalVelocity.z);
-        if (vel2d.lengthSqr() > 0.0001) {
-            Vec3 lookVec = mc.player.getLookAngle();
-            Vec3 look2d = new Vec3(lookVec.x, 0, lookVec.z).normalize();
-            double forwardMotion = vel2d.normalize().dot(look2d);
+        double forwardMotion = 1.0;
 
-            if (forwardMotion < 0.3) {
-                return;
-            }
-        } else if (finalVelocity.y < 0) {
+        if (vel2d.lengthSqr() > 0.0001) {
+            Vec3 look2d = new Vec3(lookVec.x, 0, lookVec.z).normalize();
+            forwardMotion = vel2d.normalize().dot(look2d);
+        }
+        if (finalVelocity.y > 0 && forwardMotion < -0.1) {
+            return;
+        }
+        if (finalVelocity.y < -0.05 && speed < THROW_THRESHOLD) {
             return;
         }
 
-        if (speed > 0.25 && finalVelocity.y < -0.1) {
-            finalVelocity = new Vec3(finalVelocity.x, finalVelocity.y * 0.3, finalVelocity.z).normalize().scale(speed);
-        }
+        boolean isThrow = false;
+        boolean isToss = false;
 
-        boolean isToss = speed >= TOSS_THRESHOLD && speed < THROW_THRESHOLD && finalVelocity.y > (speed * 0.7);
-        boolean isThrow = speed >= THROW_THRESHOLD;
+        if (speed >= THROW_THRESHOLD && forwardMotion > 0.2) {
+            isThrow = true;
+            if (finalVelocity.y < -0.1) {
+                finalVelocity = new Vec3(finalVelocity.x, finalVelocity.y * 0.3, finalVelocity.z).normalize().scale(speed);
+            }
+        }
+        else if (speed >= TOSS_THRESHOLD && finalVelocity.y > (speed * 0.5)) {
+            isToss = true;
+        }
 
         Vec3 worldPos = jomlToVec3(isMain ? poseTick.getMainHand().getPosition() : poseTick.getOffhand().getPosition());
 
@@ -271,7 +279,13 @@ public class SnowballLogic {
                 double pullRange = 0.8;
                 double catchRange = 0.25;
 
-                if (mainEmpty && distMain < pullRange) {
+                boolean canCatchMain = mainEmpty && distMain < pullRange;
+                boolean canCatchOff = offEmpty && distOff < pullRange;
+
+                boolean targetMain = canCatchMain && (!canCatchOff || distMain <= distOff);
+                boolean targetOff = canCatchOff && (!canCatchMain || distOff < distMain);
+
+                if (targetMain) {
                     if (distMain < catchRange) {
                         performCatch(item, true, HandType.MAIN);
                     } else {
@@ -279,7 +293,7 @@ public class SnowballLogic {
                         item.setDeltaMovement(motion);
                         item.setNoGravity(true);
                     }
-                } else if (offEmpty && distOff < pullRange) {
+                } else if (targetOff) {
                     if (distOff < catchRange) {
                         performCatch(item, false, HandType.OFFHAND);
                     } else {
@@ -301,7 +315,7 @@ public class SnowballLogic {
         Minecraft.getInstance().player.playSound(SoundEvents.ITEM_PICKUP, 0.8f, 2.0f);
 
         if (bridge != null) bridge.sendCatchSnowball(item.getId(), isMain);
-        if (isMain) mainThrowCooldown = 8; else offThrowCooldown = 8;
+        if (isMain) mainThrowCooldown = 5; else offThrowCooldown = 5;
 
         item.discard();
     }
