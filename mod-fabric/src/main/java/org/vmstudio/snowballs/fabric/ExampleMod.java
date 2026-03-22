@@ -6,9 +6,13 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.projectile.Snowball;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.phys.Vec3;
 import org.vmstudio.visor.api.ModLoader;
 import org.vmstudio.visor.api.VisorAPI;
 import org.vmstudio.snowballs.core.client.ExampleAddonClient;
@@ -36,6 +40,38 @@ public class ExampleMod implements ModInitializer {
             });
         });
 
+        ServerPlayNetworking.registerGlobalReceiver(SnowballsNetworking.THROW_SNOWBALL_PACKET, (server, player, handler, buf, responseSender) -> {
+            boolean isMainHand = buf.readBoolean();
+            double hx = buf.readDouble(), hy = buf.readDouble(), hz = buf.readDouble();
+            double vx = buf.readDouble(), vy = buf.readDouble(), vz = buf.readDouble();
+
+            server.execute(() -> {
+                InteractionHand hand = isMainHand ? InteractionHand.MAIN_HAND : InteractionHand.OFF_HAND;
+                ItemStack stack = player.getItemInHand(hand);
+
+                if (stack.is(Items.SNOWBALL)) {
+                    if (!player.isCreative()) {
+                        stack.shrink(1);
+                    }
+
+                    Snowball snowballEntity = new Snowball(player.level(), player);
+                    snowballEntity.setItem(new ItemStack(Items.SNOWBALL));
+
+                    Vec3 dir = new Vec3(vx, vy, vz).normalize();
+                    double offset = 0.2;
+                    snowballEntity.setPos(hx + dir.x * offset, hy + dir.y * offset, hz + dir.z * offset);
+
+                    float speedStr = (float) new Vec3(vx, vy, vz).length() * 3.5F;
+                    snowballEntity.shoot(dir.x, dir.y, dir.z, speedStr, 1.0F);
+
+                    player.level().addFreshEntity(snowballEntity);
+                    player.level().playSound(null, player.getX(), player.getY(), player.getZ(),
+                        SoundEvents.SNOWBALL_THROW, SoundSource.PLAYERS,
+                        0.5F, 0.4F / (player.level().getRandom().nextFloat() * 0.4F + 0.8F));
+                }
+            });
+        });
+
         if(ModLoader.get().isDedicatedServer()){
             VisorAPI.registerAddon(
                     new ExampleAddonServer()
@@ -45,9 +81,21 @@ public class ExampleMod implements ModInitializer {
                     new ExampleAddonClient()
             );
 
-            SnowballLogic.bridge = () -> {
-                FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
-                ClientPlayNetworking.send(SnowballsNetworking.GIVE_SNOWBALL_PACKET, buf);
+            SnowballLogic.bridge = new SnowballLogic.NetworkBridge() {
+                @Override
+                public void sendGiveSnowball() {
+                    FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
+                    ClientPlayNetworking.send(SnowballsNetworking.GIVE_SNOWBALL_PACKET, buf);
+                }
+
+                @Override
+                public void sendThrowSnowball(boolean isMainHand, double hx, double hy, double hz, double vx, double vy, double vz) {
+                    FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
+                    buf.writeBoolean(isMainHand);
+                    buf.writeDouble(hx); buf.writeDouble(hy); buf.writeDouble(hz);
+                    buf.writeDouble(vx); buf.writeDouble(vy); buf.writeDouble(vz);
+                    ClientPlayNetworking.send(SnowballsNetworking.THROW_SNOWBALL_PACKET, buf);
+                }
             };
 
             ClientTickEvents.END_CLIENT_TICK.register(client -> SnowballLogic.tick());
