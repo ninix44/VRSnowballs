@@ -46,8 +46,8 @@ public class SnowballLogic {
     private static final double MAX_REACH_DISTANCE = 2.5;
     private static final int REQUIRED_TICKS = 40;
 
-    private static final double THROW_THRESHOLD = 0.15;
-    private static final double TOSS_THRESHOLD = 0.05;
+    private static final double THROW_THRESHOLD = 0.35;
+    private static final double TOSS_THRESHOLD = 0.15;
 
     public static void tick() {
         Minecraft mc = Minecraft.getInstance();
@@ -214,41 +214,38 @@ public class SnowballLogic {
         Vec3 finalVelocity = new Vec3(worldOrientedDelta.x(), worldOrientedDelta.y(), worldOrientedDelta.z());
         double speed = finalVelocity.length();
 
-        // change!!!
-        // remove the ability to throw a snowball behind your back!!
-        // fix the throwing logic, it's currently crooked and incorrect!!
-        if (speed > 0.02) {
+        if (speed < 0.1) return;
+
+        Vec3 vel2d = new Vec3(finalVelocity.x, 0, finalVelocity.z);
+        if (vel2d.lengthSqr() > 0.0001) {
             Vec3 lookVec = mc.player.getLookAngle();
             Vec3 look2d = new Vec3(lookVec.x, 0, lookVec.z).normalize();
+            double forwardMotion = vel2d.normalize().dot(look2d);
 
-            Vec3 vel2d = new Vec3(finalVelocity.x, 0, finalVelocity.z);
-
-            double forwardMotion = vel2d.dot(look2d);
-
-            Vec3 worldPos = jomlToVec3(isMain ? poseTick.getMainHand().getPosition() : poseTick.getOffhand().getPosition());
-            double yRelativeToEyes = worldPos.y - mc.player.getEyeY();
-
-            boolean isMovingUp = finalVelocity.y > speed * 0.4;
-
-            boolean isWindUp = isMovingUp && (forwardMotion < -0.02 || yRelativeToEyes > -0.35);
-
-            if (isWindUp) {
+            if (forwardMotion < 0.3) {
                 return;
             }
+        } else if (finalVelocity.y < 0) {
+            return;
         }
 
-        if (speed > THROW_THRESHOLD) {
-            Vec3 worldPos = jomlToVec3(isMain ? poseTick.getMainHand().getPosition() : poseTick.getOffhand().getPosition());
+        if (speed > 0.25 && finalVelocity.y < -0.1) {
+            finalVelocity = new Vec3(finalVelocity.x, finalVelocity.y * 0.3, finalVelocity.z).normalize().scale(speed);
+        }
 
+        boolean isToss = speed >= TOSS_THRESHOLD && speed < THROW_THRESHOLD && finalVelocity.y > (speed * 0.7);
+        boolean isThrow = speed >= THROW_THRESHOLD;
+
+        Vec3 worldPos = jomlToVec3(isMain ? poseTick.getMainHand().getPosition() : poseTick.getOffhand().getPosition());
+
+        if (isThrow) {
             VisorAPI.client().getInputManager().triggerHapticPulse(handType, 200f, 0.8f, 0.1f);
             mc.player.playSound(SoundEvents.SNOWBALL_THROW, 1.0f, 0.4f / (mc.level.random.nextFloat() * 0.4f + 0.8f));
 
             if (bridge != null) bridge.sendThrowSnowball(isMain, worldPos.x, worldPos.y, worldPos.z, finalVelocity.x, finalVelocity.y, finalVelocity.z);
             if (isMain) mainThrowCooldown = 15; else offThrowCooldown = 15;
-        }
-        else if (speed > TOSS_THRESHOLD && finalVelocity.y > speed * 0.6) {
-            Vec3 worldPos = jomlToVec3(isMain ? poseTick.getMainHand().getPosition() : poseTick.getOffhand().getPosition());
 
+        } else if (isToss) {
             VisorAPI.client().getInputManager().triggerHapticPulse(handType, 100f, 0.2f, 0.05f);
             mc.player.playSound(SoundEvents.SNOWBALL_THROW, 0.3f, 1.5f);
 
