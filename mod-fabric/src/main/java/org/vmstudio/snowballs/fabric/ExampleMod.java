@@ -1,15 +1,14 @@
-package your.mod.example.forge;
+package org.vmstudio.snowballs.fabric;
 
 import org.vmstudio.visor.api.ModLoader;
 import org.vmstudio.visor.api.VisorAPI;
-import your.mod.example.core.client.ExampleAddonClient;
-import your.mod.example.core.common.VisorExample;
-import your.mod.example.core.server.ExampleAddonServer;
-import net.minecraftforge.fml.common.Mod;
+import org.vmstudio.snowballs.core.client.ExampleAddonClient;
+import org.vmstudio.snowballs.core.server.ExampleAddonServer;
+import net.fabricmc.api.ModInitializer;
 
-@Mod(VisorExample.MOD_ID)
-public class ExampleMod {
-    public ExampleMod(){
+public class ExampleMod implements ModInitializer {
+    @Override
+    public void onInitialize() {
         if(ModLoader.get().isDedicatedServer()){
             VisorAPI.registerAddon(
                     new ExampleAddonServer()
