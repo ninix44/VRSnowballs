@@ -7,6 +7,7 @@ import net.minecraft.sounds.SoundEvents;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.state.BlockState;
@@ -26,6 +27,8 @@ public class SnowballLogic {
     public interface NetworkBridge {
         void sendGiveSnowball();
         void sendThrowSnowball(boolean isMainHand, double hx, double hy, double hz, double vx, double vy, double vz);
+        void sendTossSnowball(boolean isMainHand, double hx, double hy, double hz, double vx, double vy, double vz);
+        void sendCatchSnowball(int entityId, boolean isMainHand);
     }
 
     public static NetworkBridge bridge;
@@ -42,7 +45,9 @@ public class SnowballLogic {
     private static final double HANDS_MAX_DISTANCE = 0.4;
     private static final double MAX_REACH_DISTANCE = 2.5;
     private static final int REQUIRED_TICKS = 40;
+
     private static final double THROW_THRESHOLD = 0.15;
+    private static final double TOSS_THRESHOLD = 0.05;
 
     public static void tick() {
         Minecraft mc = Minecraft.getInstance();
@@ -54,8 +59,13 @@ public class SnowballLogic {
         PlayerPoseClient poseTick = vrPlayer.getPoseData(PlayerPoseType.TICK);
         PlayerPoseClient poseRel = vrPlayer.getPoseData(PlayerPoseType.RELATIVE);
 
+        if (mainThrowCooldown > 0) mainThrowCooldown--;
+        if (offThrowCooldown > 0) offThrowCooldown--;
+
         handleThrowing(mc, poseTick, poseRel, InteractionHand.MAIN_HAND, HandType.MAIN, true);
         handleThrowing(mc, poseTick, poseRel, InteractionHand.OFF_HAND, HandType.OFFHAND, false);
+
+        handleCatching(mc, poseTick);
 
         if (cooldownTicks > 0) {
             cooldownTicks--;
@@ -174,13 +184,14 @@ public class SnowballLogic {
         if (!mc.player.getItemInHand(hand).is(Items.SNOWBALL)) {
             if (isMain) {
                 lastRelMain = jomlToVec3(poseRel.getMainHand().getPosition());
-                if (mainThrowCooldown > 0) mainThrowCooldown--;
             } else {
                 lastRelOff = jomlToVec3(poseRel.getOffhand().getPosition());
-                if (offThrowCooldown > 0) offThrowCooldown--;
             }
             return;
         }
+
+        if (isMain && mainThrowCooldown > 0) return;
+        if (!isMain && offThrowCooldown > 0) return;
 
         Vec3 currentRel = jomlToVec3(isMain ? poseRel.getMainHand().getPosition() : poseRel.getOffhand().getPosition());
         Vec3 lastRel = isMain ? lastRelMain : lastRelOff;
@@ -196,9 +207,6 @@ public class SnowballLogic {
         if (isMain) lastRelMain = currentRel;
         else lastRelOff = currentRel;
 
-        if (isMain && mainThrowCooldown > 0) { mainThrowCooldown--; return; }
-        if (!isMain && offThrowCooldown > 0) { offThrowCooldown--; return; }
-
         Vector3f jomlDelta = new Vector3f((float)deltaRel.x, (float)deltaRel.y, (float)deltaRel.z);
         Vector3f worldOrientedDelta = poseTick.convertPositionFrom(PlayerPoseType.RELATIVE, jomlDelta)
             .add(poseTick.getOrigin().mul(-1, new Vector3f()));
@@ -212,13 +220,69 @@ public class SnowballLogic {
             VisorAPI.client().getInputManager().triggerHapticPulse(handType, 200f, 0.8f, 0.1f);
             mc.player.playSound(SoundEvents.SNOWBALL_THROW, 1.0f, 0.4f / (mc.level.random.nextFloat() * 0.4f + 0.8f));
 
-            if (bridge != null) {
-                bridge.sendThrowSnowball(isMain, worldPos.x, worldPos.y, worldPos.z, finalVelocity.x, finalVelocity.y, finalVelocity.z);
-            }
-
-            if (isMain) mainThrowCooldown = 10;
-            else offThrowCooldown = 10;
+            if (bridge != null) bridge.sendThrowSnowball(isMain, worldPos.x, worldPos.y, worldPos.z, finalVelocity.x, finalVelocity.y, finalVelocity.z);
+            if (isMain) mainThrowCooldown = 15; else offThrowCooldown = 15;
         }
+        else if (speed > TOSS_THRESHOLD && finalVelocity.y > speed * 0.6) {
+            Vec3 worldPos = jomlToVec3(isMain ? poseTick.getMainHand().getPosition() : poseTick.getOffhand().getPosition());
+
+            VisorAPI.client().getInputManager().triggerHapticPulse(handType, 100f, 0.2f, 0.05f);
+            mc.player.playSound(SoundEvents.SNOWBALL_THROW, 0.3f, 1.5f);
+
+            if (bridge != null) bridge.sendTossSnowball(isMain, worldPos.x, worldPos.y, worldPos.z, finalVelocity.x, finalVelocity.y, finalVelocity.z);
+            if (isMain) mainThrowCooldown = 15; else offThrowCooldown = 15;
+        }
+    }
+
+    private static void handleCatching(Minecraft mc, PlayerPoseClient poseTick) {
+        AABB catchBox = mc.player.getBoundingBox().inflate(3.0);
+        Vec3 mainPos = jomlToVec3(poseTick.getMainHand().getPosition());
+        Vec3 offPos = jomlToVec3(poseTick.getOffhand().getPosition());
+
+        for (ItemEntity item : mc.level.getEntitiesOfClass(ItemEntity.class, catchBox)) {
+            if (item.getItem().is(Items.SNOWBALL) && item.tickCount > 10) {
+
+                boolean mainEmpty = mc.player.getItemInHand(InteractionHand.MAIN_HAND).isEmpty();
+                boolean offEmpty = mc.player.getItemInHand(InteractionHand.OFF_HAND).isEmpty();
+
+                double distMain = mainPos.distanceTo(item.position());
+                double distOff = offPos.distanceTo(item.position());
+
+                double pullRange = 0.8;
+                double catchRange = 0.25;
+
+                if (mainEmpty && distMain < pullRange) {
+                    if (distMain < catchRange) {
+                        performCatch(item, true, HandType.MAIN);
+                    } else {
+                        Vec3 motion = mainPos.subtract(item.position()).normalize().scale(0.3);
+                        item.setDeltaMovement(motion);
+                        item.setNoGravity(true);
+                    }
+                } else if (offEmpty && distOff < pullRange) {
+                    if (distOff < catchRange) {
+                        performCatch(item, false, HandType.OFFHAND);
+                    } else {
+                        Vec3 motion = offPos.subtract(item.position()).normalize().scale(0.3);
+                        item.setDeltaMovement(motion);
+                        item.setNoGravity(true);
+                    }
+                } else {
+                    if (item.isNoGravity()) {
+                        item.setNoGravity(false);
+                    }
+                }
+            }
+        }
+    }
+
+    private static void performCatch(ItemEntity item, boolean isMain, HandType handType) {
+        VisorAPI.client().getInputManager().triggerHapticPulse(handType, 200f, 0.8f, 0.15f);
+        Minecraft.getInstance().player.playSound(SoundEvents.ITEM_PICKUP, 0.8f, 2.0f);
+
+        if (bridge != null) bridge.sendCatchSnowball(item.getId(), isMain);
+
+        item.discard();
     }
 
     private static Vec3 jomlToVec3(Vector3fc vec) {

@@ -9,6 +9,8 @@ import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.projectile.Snowball;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -50,9 +52,7 @@ public class ExampleMod implements ModInitializer {
                 ItemStack stack = player.getItemInHand(hand);
 
                 if (stack.is(Items.SNOWBALL)) {
-                    if (!player.isCreative()) {
-                        stack.shrink(1);
-                    }
+                    stack.shrink(1);
 
                     Snowball snowballEntity = new Snowball(player.level(), player);
                     snowballEntity.setItem(new ItemStack(Items.SNOWBALL));
@@ -72,6 +72,49 @@ public class ExampleMod implements ModInitializer {
             });
         });
 
+        ServerPlayNetworking.registerGlobalReceiver(SnowballsNetworking.TOSS_SNOWBALL_PACKET, (server, player, handler, buf, responseSender) -> {
+            boolean isMainHand = buf.readBoolean();
+            double hx = buf.readDouble(), hy = buf.readDouble(), hz = buf.readDouble();
+            double vx = buf.readDouble(), vy = buf.readDouble(), vz = buf.readDouble();
+
+            server.execute(() -> {
+                InteractionHand hand = isMainHand ? InteractionHand.MAIN_HAND : InteractionHand.OFF_HAND;
+                ItemStack stack = player.getItemInHand(hand);
+
+                if (stack.is(Items.SNOWBALL)) {
+                    stack.shrink(1);
+
+                    ItemEntity item = new ItemEntity(player.level(), hx, hy + 0.1, hz, new ItemStack(Items.SNOWBALL, 1));
+
+                    item.setDeltaMovement(vx * 0.4, Math.max(vy * 1.2, 0.4), vz * 0.4);
+                    item.setPickUpDelay(40);
+
+                    player.level().addFreshEntity(item);
+                }
+            });
+        });
+
+        ServerPlayNetworking.registerGlobalReceiver(SnowballsNetworking.CATCH_SNOWBALL_PACKET, (server, player, handler, buf, responseSender) -> {
+            int entityId = buf.readInt();
+            boolean isMainHand = buf.readBoolean();
+
+            server.execute(() -> {
+                Entity entity = player.level().getEntity(entityId);
+
+                if (entity instanceof ItemEntity itemEntity && itemEntity.getItem().is(Items.SNOWBALL)) {
+                    InteractionHand hand = isMainHand ? InteractionHand.MAIN_HAND : InteractionHand.OFF_HAND;
+
+                    if (player.getItemInHand(hand).isEmpty()) {
+                        player.setItemInHand(hand, itemEntity.getItem().copy());
+                    } else {
+                        player.getInventory().add(itemEntity.getItem().copy());
+                    }
+
+                    itemEntity.discard();
+                }
+            });
+        });
+
         if(ModLoader.get().isDedicatedServer()){
             VisorAPI.registerAddon(
                     new ExampleAddonServer()
@@ -82,6 +125,7 @@ public class ExampleMod implements ModInitializer {
             );
 
             SnowballLogic.bridge = new SnowballLogic.NetworkBridge() {
+
                 @Override
                 public void sendGiveSnowball() {
                     FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
@@ -92,9 +136,35 @@ public class ExampleMod implements ModInitializer {
                 public void sendThrowSnowball(boolean isMainHand, double hx, double hy, double hz, double vx, double vy, double vz) {
                     FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
                     buf.writeBoolean(isMainHand);
-                    buf.writeDouble(hx); buf.writeDouble(hy); buf.writeDouble(hz);
-                    buf.writeDouble(vx); buf.writeDouble(vy); buf.writeDouble(vz);
+                    buf.writeDouble(hx);
+                    buf.writeDouble(hy);
+                    buf.writeDouble(hz);
+                    buf.writeDouble(vx);
+                    buf.writeDouble(vy);
+                    buf.writeDouble(vz);
+
                     ClientPlayNetworking.send(SnowballsNetworking.THROW_SNOWBALL_PACKET, buf);
+                }
+
+                @Override
+                public void sendTossSnowball(boolean isMainHand, double hx, double hy, double hz, double vx, double vy, double vz) {
+                    FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
+                    buf.writeBoolean(isMainHand);
+                    buf.writeDouble(hx);
+                    buf.writeDouble(hy);
+                    buf.writeDouble(hz);
+                    buf.writeDouble(vx);
+                    buf.writeDouble(vy);
+                    buf.writeDouble(vz);
+
+                    ClientPlayNetworking.send(SnowballsNetworking.TOSS_SNOWBALL_PACKET, buf);
+                }
+                @Override
+                public void sendCatchSnowball(int entityId, boolean isMainHand) {
+                    FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
+                    buf.writeInt(entityId);
+                    buf.writeBoolean(isMainHand);
+                    ClientPlayNetworking.send(SnowballsNetworking.CATCH_SNOWBALL_PACKET, buf);
                 }
             };
 
